@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>E-Reader Đa Năng</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/epubjs/dist/epub.min.js"></script>
+    <style>
+        :root { --hako: #36a189; --bg: #1a1a1a; --text: #ccc; --card: #242424; }
+        body { font-family: 'Segoe UI', sans-serif; background: var(--bg); color: var(--text); margin: 0; padding-bottom: 80px; }
+        
+        /* Library View */
+        #library { padding: 20px; display: block; }
+        .lib-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 2px solid var(--hako); padding-bottom: 10px; }
+        .book-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 15px; }
+        .book-item { background: var(--card); padding: 10px; border-radius: 8px; text-align: center; cursor: pointer; position: relative; border: 1px solid #333; }
+        .book-item img { width: 100%; height: 180px; object-fit: cover; border-radius: 4px; margin-bottom: 8px; background: #333; }
+        .book-title { font-size: 13px; font-weight: bold; height: 36px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+        .delete-btn { position: absolute; top: 5px; right: 5px; background: rgba(255,0,0,0.7); color: white; border: none; border-radius: 50%; width: 20px; height: 20px; font-size: 12px; }
+
+        /* Reader View */
+        #reader { display: none; }
+        header { background: #000; padding: 10px 15px; display: flex; justify-content: space-between; align-items: center; position: sticky; top: 0; z-index: 1000; }
+        #viewer { max-width: 800px; margin: 0 auto; padding: 20px; line-height: 1.8; font-size: 20px; }
+        p { margin-bottom: 1.5em; padding: 8px; border-radius: 8px; border-left: 3px solid transparent; }
+        .reading-active { background: rgba(54, 161, 137, 0.15) !important; border-left-color: var(--hako); }
+
+        /* Sidebar & Menus */
+        #sidebar { position: fixed; left: -300px; top: 0; width: 300px; height: 100%; background: #222; z-index: 2000; transition: 0.3s; overflow-y: auto; }
+        #sidebar.open { left: 0; }
+        .chap-item { padding: 15px; border-bottom: 1px solid #333; font-size: 14px; cursor: pointer; }
+        .chap-item.is-read { color: #555; }
+        .chap-item.current { color: var(--hako); background: #2d2d2d; font-weight: bold; }
+
+        /* Bottom Bar */
+        .bottom-bar { position: fixed; bottom: 0; left: 0; right: 0; background: rgba(10,10,10,0.95); padding: 10px 20px; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #333; z-index: 1000; }
+        .play-btn { width: 50px; height: 50px; border-radius: 50%; background: var(--hako); border: none; color: white; font-size: 22px; }
+        #settingsPanel { position: fixed; bottom: 85px; right: 20px; background: #282828; padding: 15px; border-radius: 12px; display: none; flex-direction: column; gap: 12px; z-index: 1100; border: 1px solid #444; }
+        #overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); display: none; z-index: 1500; }
+        .icon-btn { background: none; border: none; color: #888; font-size: 20px; cursor: pointer; }
+    </style>
+</head>
+<body onclick="initAudio()">
+
+<div id="library">
+    <div class="lib-header">
+        <h2 style="color:var(--hako); margin:0;">THƯ VIỆN</h2>
+        <button onclick="document.getElementById('fileIn').click()" style="background:var(--hako); color:white; border:none; padding:8px 15px; border-radius:5px; font-weight:bold;">+ THÊM TRUYỆN</button>
+    </div>
+    <div id="bookGrid" class="book-grid">
+        </div>
+</div>
+
+<div id="reader">
+    <header>
+        <button onclick="backToLibrary()" style="color:#fff; background:none; border:none; font-size:18px;">⇠ Thư viện</button>
+        <button onclick="toggleMenu()" class="icon-btn" style="color:#fff">☰</button>
+        <div id="curTitle" style="font-size:12px; color:var(--hako); flex:1; text-align:center; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; margin:0 10px;">Đang tải...</div>
+        <button onclick="addBookmark()" class="icon-btn" style="color:#ffeb3b">★</button>
+    </header>
+    <div id="viewer"></div>
+</div>
+
+<div id="sidebar">
+    <div style="background:var(--hako); padding:20px; font-weight:bold;">MỤC LỤC</div>
+    <div id="chapList"></div>
+</div>
+<div id="overlay"></div>
+
+<div id="settingsPanel">
+    <div style="font-size:12px; margin-bottom:5px;">GIỌNG ĐỌC</div>
+    <select id="voiceSel" style="background:#1a1a1a; color:white; border:1px solid #444; width:100%;"></select>
+    <div style="font-size:12px; margin-top:10px;">TỐC ĐỘ: <span id="rateVal">1.1</span>x</div>
+    <input type="range" id="rateInput" min="0.5" max="2" value="1.1" step="0.1" oninput="document.getElementById('rateVal').innerText = this.value">
+</div>
+
+<div class="bottom-bar" id="readerControls" style="display:none;">
+    <button class="icon-btn" onclick="prevChap()">⏮</button>
+    <button class="play-btn" id="playBtn" onclick="togglePlay()">▶</button>
+    <div style="display:flex; gap:15px">
+        <button class="icon-btn" onclick="nextChap()">⏭</button>
+        <button class="icon-btn" onclick="toggleSettings()">⚙️</button>
+    </div>
+</div>
+
+<input type="file" id="fileIn" accept=".epub" style="display:none;">
+
+<script>
+    let currentBookId = null, book = null, isReading = false, lineIdx = 0, chapters = [], currentChapIdx = 0;
+    const synth = window.speechSynthesis;
+
+    // --- DB & LIBRARY ---
+    const dbReq = indexedDB.open("EpubLibraryDB", 1);
+    let db;
+    dbReq.onupgradeneeded = e => {
+        db = e.target.result;
+        db.createObjectStore("books", { keyPath: "id" });
+    };
+    dbReq.onsuccess = e => { db = e.target.result; renderLibrary(); };
+
+    document.getElementById('fileIn').onchange = async e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const bookId = "book_" + Date.now();
+        const reader = new FileReader();
+        reader.onload = async event => {
+            const data = event.target.result;
+            const tempBook = ePub(data);
+            const meta = await tempBook.loaded.metadata;
+            const cover = await tempBook.coverUrl();
+            
+            const bookEntry = { id: bookId, title: meta.title, cover: cover, data: data };
+            db.transaction("books", "readwrite").objectStore("books").add(bookEntry);
+            renderLibrary();
+        };
+        reader.readAsArrayBuffer(file);
+    };
+
+    function renderLibrary() {
+        const grid = document.getElementById('bookGrid');
+        grid.innerHTML = "";
+        db.transaction("books").objectStore("books").getAll().onsuccess = e => {
+            e.target.result.forEach(b => {
+                const div = document.createElement('div');
+                div.className = "book-item";
+                div.innerHTML = `
+                    <button class="delete-btn" onclick="deleteBook(event, '${b.id}')">✕</button>
+                    <img src="${b.cover || 'https://via.placeholder.com/150x200?text=No+Cover'}" />
+                    <div class="book-title">${b.title}</div>
+                `;
+                div.onclick = () => openBook(b.id);
+                grid.appendChild(div);
+            });
+        };
+    }
+
+    function deleteBook(e, id) {
+        e.stopPropagation();
+        if(confirm("Xóa truyện này khỏi thư viện?")) {
+            db.transaction("books", "readwrite").objectStore("books").delete(id);
+            renderLibrary();
+        }
+    }
+
+    // --- READER LOGIC ---
+    async function openBook(id) {
+        currentBookId = id;
+        db.transaction("books").objectStore("books").get(id).onsuccess = async e => {
+            const bData = e.target.result;
+            book = ePub(bData.data);
+            const nav = await book.loaded.navigation;
+            chapters = nav.toc;
+
+            document.getElementById('library').style.display = 'none';
+            document.getElementById('reader').style.display = 'block';
+            document.getElementById('readerControls').style.display = 'flex';
+
+            currentChapIdx = parseInt(localStorage.getItem(id + '_chap')) || 0;
+            lineIdx = parseInt(localStorage.getItem(id + '_line')) || 0;
+            
+            renderMenu();
+            loadChapter(currentChapIdx, lineIdx);
+        };
+    }
+
+    function backToLibrary() {
+        stopRead();
+        document.getElementById('library').style.display = 'block';
+        document.getElementById('reader').style.display = 'none';
+        document.getElementById('readerControls').style.display = 'none';
+    }
+
+    async function loadChapter(idx, startLine = 0) {
+        stopRead();
+        currentChapIdx = idx;
+        localStorage.setItem(currentBookId + '_chap', idx);
+        
+        let readList = JSON.parse(localStorage.getItem(currentBookId + '_readList') || "[]");
+        if(!readList.includes(idx)) readList.push(idx);
+        localStorage.setItem(currentBookId + '_readList', JSON.stringify(readList));
+
+        document.getElementById('viewer').innerHTML = "Đang tải chương...";
+        const section = book.spine.get(chapters[idx].href);
+        const doc = await section.load(book.load.bind(book));
+        
+        const paras = Array.from(doc.querySelectorAll('p, div, span, h1, h2, h3, li')).map(el => el.innerText.trim())
+                           .filter((t, i, s) => t.length > 15 && s.indexOf(t) === i);
+
+        document.getElementById('curTitle').innerText = chapters[idx].label;
+        document.getElementById('viewer').innerHTML = paras.map((t, i) => `<p id="L-${i}" onclick="jumpTo(${i})">${t}</p>`).join('');
+        renderMenu();
+        lineIdx = startLine;
+        setTimeout(() => document.getElementById(`L-${lineIdx}`)?.scrollIntoView({block:'center'}), 300);
+    }
+
+    function renderMenu() {
+        const readList = JSON.parse(localStorage.getItem(currentBookId + '_readList') || "[]");
+        document.getElementById('chapList').innerHTML = chapters.map((c, i) => `
+            <div class="chap-item ${readList.includes(i) ? 'is-read' : ''} ${currentChapIdx === i ? 'current' : ''}" onclick="loadChapter(${i});toggleMenu();">
+                ${c.label} ${currentChapIdx === i ? '📍' : ''}
+            </div>`).join('');
+    }
+
+    // --- AUDIO & CONTROLS ---
+    function initAudio() { if (synth.getVoices().length === 0) synth.getVoices(); loadVoices(); }
+    function loadVoices() {
+        let v = synth.getVoices();
+        if (v.length === 0) return;
+        document.getElementById('voiceSel').innerHTML = v.filter(x => x.lang.includes('vi'))
+            .concat(v.filter(x => !x.lang.includes('vi')))
+            .map(x => `<option value="${x.name}">${x.name.substring(0,25)}</option>`).join('');
+    }
+    window.speechSynthesis.onvoiceschanged = loadVoices;
+
+    function speak() {
+        if (!isReading) return;
+        const lines = document.querySelectorAll('#viewer p');
+        if (lineIdx >= lines.length) { nextChap(); return; }
+        
+        lines.forEach(l => l.classList.remove('reading-active'));
+        const l = lines[lineIdx];
+        l.classList.add('reading-active');
+        l.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        localStorage.setItem(currentBookId + '_line', lineIdx);
+
+        const utt = new SpeechSynthesisUtterance(l.innerText);
+        utt.voice = synth.getVoices().find(v => v.name === document.getElementById('voiceSel').value);
+        utt.rate = parseFloat(document.getElementById('rateInput').value);
+        utt.onend = () => { if(isReading) { lineIdx++; speak(); } };
+        synth.speak(utt);
+    }
+
+    function togglePlay() { if(isReading) stopRead(); else { isReading = true; document.getElementById('playBtn').innerText = "⏸"; speak(); } }
+    function stopRead() { isReading = false; synth.cancel(); document.getElementById('playBtn').innerText = "▶"; }
+    function jumpTo(i) { stopRead(); lineIdx = i; togglePlay(); }
+    function nextChap() { if(currentChapIdx < chapters.length-1) loadChapter(currentChapIdx+1); }
+    function prevChap() { if(currentChapIdx > 0) loadChapter(currentChapIdx-1); }
+    function toggleMenu() { document.getElementById('sidebar').classList.toggle('open'); document.getElementById('overlay').style.display = document.getElementById('sidebar').classList.contains('open') ? 'block' : 'none'; }
+    function toggleSettings() { const p = document.getElementById('settingsPanel'); p.style.display = p.style.display === 'flex' ? 'none' : 'flex'; }
+    document.getElementById('overlay').onclick = toggleMenu;
+</script>
+</body>
+</html>
